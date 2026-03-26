@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Check/List Go</title>
+<style>
+body { font-family: Arial; margin:0; background:#111; color:#fff; }
+.topbar { padding:10px; background:#222; display:flex; align-items:center; gap:10px; }
+button { padding:10px; margin:5px; border-radius:8px; border:none; }
+.card { background:#222; margin:10px; padding:10px; border-radius:10px; }
+input { padding:10px; margin:5px; width:90%; border-radius:8px; border:none; }
+</style>
+</head>
+<body>
+
+<div id="app"></div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getFirestore, collection, addDoc, getDocs, doc, updateDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+
+// 🔥 FIREBASE CONFIG
+const firebaseConfig = {
+  apiKey: "AIzaSyCVjGdI5Z3fW8bjHwfBgT5RoOfZZ4Vap8c",
+  authDomain: "checklistempresa.firebaseapp.com",
+  projectId: "checklistempresa",
+  storageBucket: "checklistempresa.firebasestorage.app",
+  messagingSenderId: "798095528680",
+  appId: "1:798095528680:web:3114c0b18d5b8001826f5d"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const auth = getAuth(app);
+
+let currentListId = null;
+let historyStack = [];
+
+// 🔐 LOGIN
+function showLogin(){
+  appDiv.innerHTML = `
+    <h2>Login</h2>
+    <input id="email" placeholder="Email">
+    <input id="pass" type="password" placeholder="Password">
+    <button onclick="login()">Entrar</button>
+    <button onclick="register()">Crear cuenta</button>
+  `;
+}
+
+window.login = async ()=>{
+  await signInWithEmailAndPassword(auth,email.value,pass.value);
+};
+
+window.register = async ()=>{
+  await createUserWithEmailAndPassword(auth,email.value,pass.value);
+};
+
+// 🧠 AUTH
+onAuthStateChanged(auth, user=>{
+  if(user) loadHome();
+  else showLogin();
+});
+
+// 🏠 HOME
+function loadHome(){
+  render(`
+    <h2>Check/List Go</h2>
+    <button onclick="loadLists('inventory')">📦 Inventario</button>
+    <button onclick="loadLists('checklist')">✅ Checklist</button>
+    <button onclick="openInbox()">📩 Inbox</button>
+    <button onclick="logout()">🚪 Salir</button>
+  `);
+}
+
+// 📂 LISTAS
+window.loadLists = async (type)=>{
+  const snap = await getDocs(collection(db,"lists"));
+  let html = `<button onclick="createList('${type}')">➕ Nueva</button>`;
+
+  snap.forEach(d=>{
+    let data = d.data();
+    if(data.type === type){
+      html += `<div class="card" onclick="openList('${d.id}','${data.name}')">${data.name}</div>`;
+    }
+  });
+
+  render(html);
+};
+
+window.createList = async (type)=>{
+  let name = prompt("Nombre");
+  if(!name) return;
+
+  await addDoc(collection(db,"lists"),{
+    name, type, userId: auth.currentUser.uid
+  });
+
+  loadLists(type);
+};
+
+// 📂 ABRIR LISTA
+window.openList = async (id,name)=>{
+  currentListId = id;
+
+  const snap = await getDocs(collection(db,"lists",id,"items"));
+  let html = `
+    <h3>${name}</h3>
+    <button onclick="addItem()">➕</button>
+    <button onclick="shareList()">📤</button>
+  `;
+
+  snap.forEach(d=>{
+    let i = d.data();
+
+    if(i.qty !== undefined){
+      html += `<div class="card">${i.qty} - ${i.name}</div>`;
+    } else {
+      html += `<div class="card" onclick="toggle('${d.id}',${i.done})">
+      ${i.done?"✔️":"☐"} ${i.name}</div>`;
+    }
+  });
+
+  render(html);
+};
+
+// ➕ ITEM
+window.addItem = async ()=>{
+  let name = prompt("Nombre");
+  if(!name) return;
+
+  let qty = prompt("Cantidad (vacío = checklist)");
+
+  let data = { name };
+
+  if(qty) data.qty = qty;
+  else data.done = false;
+
+  await addDoc(collection(db,"lists",currentListId,"items"),data);
+  openList(currentListId,"");
+};
+
+// ✅ CHECK
+window.toggle = async (id,done)=>{
+  await updateDoc(doc(db,"lists",currentListId,"items",id),{
+    done: !done
+  });
+  openList(currentListId,"");
+};
+
+// 📤 SHARE (COMPLETO)
+window.shareList = async ()=>{
+  const baseUrl = location.origin;
+  const link = `${baseUrl}?list=${currentListId}`;
+
+  const snap = await getDocs(collection(db,"lists",currentListId,"items"));
+
+  let items = [];
+  let text = "";
+
+  snap.forEach(d=>{
+    let i = d.data();
+    items.push({name:i.name, qty:i.qty || "", done:i.done || false});
+
+    text += i.qty !== undefined
+      ? `${i.qty} - ${i.name}\n`
+      : `${i.done ? "✔️":"☐"} ${i.name}\n`;
+  });
+
+  const fill = encodeURIComponent(JSON.stringify(items));
+  const fillLink = `${baseUrl}?fill=${fill}`;
+
+  let option = prompt(`1 WhatsApp\n2 Email\n3 SMS\n4 Messenger`);
+
+  if(option=="1") window.open(`https://wa.me/?text=${encodeURIComponent(fillLink)}`);
+  if(option=="2") window.open(`mailto:?body=${encodeURIComponent(fillLink)}`);
+  if(option=="3") window.open(`sms:?body=${encodeURIComponent(fillLink)}`);
+  if(option=="4") window.open(`https://www.facebook.com/dialog/send?link=${fillLink}`);
+};
+
+// 📩 INBOX
+window.openInbox = async ()=>{
+  const snap = await getDocs(collection(db,"inbox"));
+  let html = "<h3>Inbox</h3>";
+
+  snap.forEach(d=>{
+    html += `<div class="card" onclick="viewMsg('${d.id}')">📩 Lista</div>`;
+  });
+
+  render(html);
+};
+
+window.viewMsg = async (id)=>{
+  const snap = await getDocs(collection(db,"inbox"));
+  snap.forEach(d=>{
+    if(d.id===id){
+      let html="";
+      d.data().items.forEach(i=>{
+        html += `<div class="card">${i.qty ? i.qty+" - " : ""}${i.done?"✔️":""} ${i.name}</div>`;
+      });
+      render(html);
+    }
+  });
+};
+
+// 🔁 FILL
+const params = new URLSearchParams(location.search);
+
+if(params.get("fill")){
+  const items = JSON.parse(decodeURIComponent(params.get("fill")));
+
+  let html = `<button onclick="sendBack()">📤 Enviar</button>`;
+
+  items.forEach((i,index)=>{
+    html += `
+      <div class="card">
+        ${i.name}
+        <input id="q${index}" placeholder="00">
+      </div>`;
+  });
+
+  render(html);
+
+  window.sendBack = ()=>{
+    let result = items.map((i,index)=>({
+      name:i.name,
+      qty:document.getElementById("q"+index).value
+    }));
+
+    const link = `${location.origin}?result=${encodeURIComponent(JSON.stringify(result))}`;
+    window.open(`https://wa.me/?text=${link}`);
+  };
+}
+
+// 🔁 RESULT
+if(params.get("result")){
+  const items = JSON.parse(decodeURIComponent(params.get("result")));
+
+  render(items.map(i=>`<div class="card">${i.qty} - ${i.name}</div>`).join(""));
+
+  addDoc(collection(db,"inbox"),{
+    items,
+    date:new Date()
+  });
+}
+
+// 🔙 RENDER
+function render(html){
+  historyStack.push(html);
+
+  app.innerHTML = `
+    <div class="topbar">
+      ${historyStack.length>1?`<button onclick="back()">⬅️</button>`:""}
+      <span>Check/List Go</span>
+    </div>
+    ${html}
+  `;
+}
+
+window.back = ()=>{
+  historyStack.pop();
+  app.innerHTML = historyStack[historyStack.length-1];
+};
+
+// 🚪 LOGOUT
+window.logout = ()=> signOut(auth);
+
+</script>
+</body>
+</html>
